@@ -1,6 +1,7 @@
 {
   "name": "mfmath-ui-vue",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "description": "MF-Mathematics 桌面端 HTML UI — Vue 3 + Vite 重写版（计算走 mf_mathematics.dll，经 C# MathBridge/WebView2）",

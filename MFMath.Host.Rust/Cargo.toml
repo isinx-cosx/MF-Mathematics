@@ -1,6 +1,7 @@
 [package]
 name = "mfmath-host-rust"
 version = "2.0.0"
+license = "MIT"
 edition = "2024"
 
 [build-dependencies]

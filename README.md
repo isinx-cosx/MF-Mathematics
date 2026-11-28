@@ -296,4 +296,10 @@ powershell -NoProfile -File MF_UI/MFMath.UI.Vue/tests/run-all.ps1
 
 ## 许可证
 
-暂未提供许可证（保留所有权利）。依默认版权规则，未经作者许可不得复制、修改或分发。需要以其它方式使用时应联系作者。
+**2.x 系列（含 2.0.0 与 2.0.1）**采用 [MIT 许可证](LICENSE)：可自由使用、修改、再分发与商业使用，条件是保留版权声明。
+
+**3.0.0 及之后的版本**改用商业许可。这一条不追溯 —— MIT 授予已获得代码的权利是永久的，任何人按 MIT 取得的 2.x 源码可以继续使用与再分发。
+
+### 第三方组件
+
+本产品链接或打包了第三方组件，它们各自的许可证不因本项目的许可而改变。SymEngine、Eigen、Tauri、Vue、React、KaTeX、MathLive、CodeMirror 等为宽松许可（MIT / Apache-2.0 / MPL-2.0）；FLINT、MPFR、GMP 为 LGPL。**再分发本产品的二进制时，须一并提供这些组件的许可证文本，并满足 LGPL 关于可替换（重新链接）的要求。**

@@ -1,6 +1,7 @@
 {
   "name": "mfmath-ui-react-plot",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "type": "module",
   "description": "MF-Mathematics 绘图页面（React 版）——只做绘图：2D 函数/极坐标/复数/向量场/3D 曲面/几何/分形。计算与绘图逻辑复用 MFMath.UI.Vue/src/lib（纯 JS，与框架无关）。",
