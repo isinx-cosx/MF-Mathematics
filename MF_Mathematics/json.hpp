@@ -20,6 +20,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -34,8 +35,19 @@ public:
     Value() : type_(Type::Null) {}
     Value(std::nullptr_t) : type_(Type::Null) {}
     Value(bool b) : type_(Type::Bool), bool_(b) {}
-    Value(std::int64_t i) : type_(Type::Int), int_(i) {}
-    Value(int i) : type_(Type::Int), int_(i) {}
+    // 整数用模板收口，不要写死 Value(std::int64_t) / Value(int)：
+    //   Windows(LLP64)：long=32、long long=64，std::int64_t 是 long long；
+    //   Linux/macOS(LP64)：long=64，std::int64_t 是 long。
+    // 于是传一个 long long 值在 LP64 上会在 int / int64_t / double 三个重载之间
+    // 同属"整型转换"而**产生歧义**（GCC 实测：
+    //   error: call of overloaded 'Value(long long int&)' is ambiguous）。
+    // MSVC 与 MinGW 都是 LLP64，两边都发现不了——只在 Linux 上炸。
+    template <typename T,
+              typename std::enable_if<
+                  (std::is_integral<T>::value || std::is_enum<T>::value) &&
+                      !std::is_same<T, bool>::value,
+                  int>::type = 0>
+    Value(T i) : type_(Type::Int), int_(static_cast<std::int64_t>(i)) {}
     Value(double d) : type_(Type::Float), float_(d) {}
     Value(const char* s) : type_(Type::String), str_(s) {}
     Value(const std::string& s) : type_(Type::String), str_(s) {}
