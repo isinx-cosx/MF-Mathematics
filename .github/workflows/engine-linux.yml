@@ -1,11 +1,10 @@
 # 产出 Linux x86_64 的 libmf_mathematics.so（供 Ubuntu 22.04 服务器使用）
 #
 # 为什么固定 ubuntu-22.04：目标服务器是 Ubuntu 22.04（glibc 2.35）。
-# glibc 只能向下兼容——在 24.04（2.39）上编的 .so 拿到 22.04 上会报
-# "GLIBC_2.38 not found"。所以 runner 的发行版必须 ≤ 目标机的 glibc。
+# glibc 只向下兼容——24.04（2.39）上编的 .so 拿到 22.04 上会报 GLIBC_2.38 not found。
 #
-# 构建逻辑不在这里重复：全部走 MF_Mathematics/scripts/build-linux.sh，
-# 这样 CI / WSL / 真机三处跑的是同一套（含三条守门与打包）。
+# 分步执行（deps / symengine / engine / guards / package）而不是一个 all：
+# 失败时 Actions 里那一步的**名字**就指出阶段，不必翻日志定位。
 
 name: engine-linux
 
@@ -16,34 +15,50 @@ on:
       - "MF_Mathematics/**"
       - ".github/workflows/engine-linux.yml"
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   build:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: 缓存 SymEngine 0.14.0（省 4–6 分钟）
+      - name: 环境记录
+        run: |
+          uname -a
+          cat /etc/os-release | head -2
+          ldd --version | head -1
+
+      - name: 缓存 SymEngine 0.14.0
         uses: actions/cache@v4
         with:
           path: ~/.local/symengine
-          # 版本或构建脚本变了就失效重编
           key: symengine-v0.14.0-ubuntu2204-v1
 
-      - name: 构建（依赖 → SymEngine → 引擎 → 守门 → 打包）
-        run: bash MF_Mathematics/scripts/build-linux.sh
+      - name: 1/5 依赖
+        run: bash MF_Mathematics/scripts/build-linux.sh deps 2>&1 | tee -a build.log
+
+      - name: 2/5 SymEngine 0.14
+        run: bash MF_Mathematics/scripts/build-linux.sh symengine 2>&1 | tee -a build.log
+
+      - name: 3/5 编译引擎
+        run: bash MF_Mathematics/scripts/build-linux.sh engine 2>&1 | tee -a build.log
+
+      - name: 4/5 三条守门（ctest / count=424 / 导出面）
+        run: bash MF_Mathematics/scripts/build-linux.sh guards 2>&1 | tee -a build.log
+
+      - name: 5/5 打包
+        run: bash MF_Mathematics/scripts/build-linux.sh package 2>&1 | tee -a build.log
 
       - name: 确认产物能用于 Ubuntu 22.04
         run: |
-          set -euo pipefail
           so=MF_Mathematics/dist/libmf_mathematics.so
           test -f "$so" || { echo "没有产物"; exit 1; }
-
-          # 导出面：必须恰好两个
           syms=$(nm -D --defined-only "$so" | awk '$2=="T"{print $3}' | sort | tr '\n' ' ')
           echo "导出面: [$syms]"
           [ "$syms" = "function_exists math_call " ] || { echo "导出面不符契约"; exit 1; }
-
-          # glibc 上限：超过 2.35 就不能往 22.04 上放
           near=$(objdump -T "$so" | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)
           echo "glibc 要求: $near"
           [ "$near" = "GLIBC_2.35" ] || { echo "glibc 要求 $near 与目标机 2.35 不匹配"; exit 1; }
@@ -55,3 +70,15 @@ jobs:
           path: MF_Mathematics/dist/
           if-no-files-found: error
           retention-days: 30
+
+      - name: 失败时上传构建日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: |
+            build.log
+            MF_Mathematics/build-linux/CMakeFiles/CMakeError.log
+            MF_Mathematics/build-linux/CMakeFiles/CMakeOutput.log
+          if-no-files-found: ignore
+          retention-days: 7
