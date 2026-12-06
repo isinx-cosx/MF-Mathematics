@@ -101,18 +101,24 @@ do_engine() {
     [ -f "$BUILD/lib/libmf_mathematics.so" ] || die "没有产出 $BUILD/lib/libmf_mathematics.so"
 }
 
+# ── ctest ──────────────────────────────────────────────────────────────────
+# 与 guards 分开：契约测试（16 个套件的数学断言）与「构建契约」（count/导出面）
+# 失败的含义完全不同，CI 里要能分辨，也要能"测试红了但仍产出产物"。
+do_ctest() {
+    log "契约测试 ctest"
+    if [ -n "$SKIP_TESTS" ]; then
+        echo "（SKIP_TESTS=1，跳过）"
+        return 0
+    fi
+    ctest --test-dir "$BUILD" --output-on-failure
+}
+
 # ── guards ─────────────────────────────────────────────────────────────────
 do_guards() {
     setup_env
-    log "守门"
+    log "构建守门（count / 导出面）"
     SO="$BUILD/lib/libmf_mathematics.so"
     [ -f "$SO" ] || die "先跑 engine：$SO 不存在"
-
-    if [ -z "$SKIP_TESTS" ]; then
-        ctest --test-dir "$BUILD" --output-on-failure || die "ctest 未全绿"
-    else
-        echo "（已跳过 ctest：SKIP_TESTS=1）"
-    fi
 
     if ! out="$("$BUILD/bin/probe_call" list_functions '{}' 2>/dev/null)"; then
         die "probe_call 运行失败：多半是运行时找不到 libsymengine.so。
@@ -201,14 +207,16 @@ case "${1:-all}" in
     deps)      do_deps ;;
     symengine) do_symengine ;;
     engine)    do_engine ;;
+    ctest)     do_ctest ;;
     guards)    do_guards ;;
     package)   do_package ;;
     all)
         do_deps
         do_symengine
         do_engine
+        do_ctest
         do_guards
         do_package
         ;;
-    *) die "未知子命令：$1（可用：deps symengine engine guards package all）" ;;
+    *) die "未知子命令：$1（可用：deps symengine engine ctest guards package all）" ;;
 esac
