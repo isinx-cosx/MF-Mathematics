@@ -158,7 +158,10 @@ inline std::string coef_prefix(const RCP<const SymEngine::Number>& coef,
     present = true;
     return "-";
   }
-  RCP<const Basic> abs_c = neg ? SymEngine::mul(minus_one, coef) : coef;
+  // 显式转成 RCP<const Basic>：三元运算符两侧类型不同（RCP<const Basic> 与
+  // RCP<const Number>）时 GCC 判"无法确定结果类型"，MSVC 会隐式挑一边。
+  const RCP<const Basic> abs_c =
+      neg ? SymEngine::mul(minus_one, coef) : RCP<const Basic>(coef);
   // 走 print_expr 而不是 str()：这样 -2*I 、zoo 这类系数也能得到可读文本
   std::string s = print_expr(abs_c);
   // 带分母的分数系数加括号，避免 1/3*x 被读成 1/(3x)

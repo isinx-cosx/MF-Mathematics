@@ -2,6 +2,7 @@
 #include "number_theory_internal.h"
 
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>

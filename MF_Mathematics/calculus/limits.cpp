@@ -1156,7 +1156,7 @@ double convert_diff(const std::string& expr, const std::string& var, double poin
 	auto ex = SymEngine::parse(expr);
 	if (at_inf){
 		auto t = SymEngine::symbol("t");
-		auto ex_t = SymEngine::subs(ex, { {x, 1/t} });
+		auto ex_t = SymEngine::subs(ex, { {x, SymEngine::div(SymEngine::integer(1), t)} });
 		point = 0;
 		auto ex_taylor = expand_transcendental(ex_t, t, point, 20);
 		return SymEngine::eval_double(*SymEngine::subs(ex_taylor, {{t, SymEngine::real_double(point)}}));

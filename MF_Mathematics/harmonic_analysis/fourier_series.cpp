@@ -119,7 +119,8 @@ FourierSeriesResult fourier_series(const std::string& f, long long n_terms,
                                            SymEngine::real_double(w * k), x)))));
     }
     std::ostringstream oss;
-    oss << series;
+    // RCP<const Basic> 没有 operator<<；MSVC 侧能过是走隐式转换，GCC 不行
+    oss << SymEngine::str(*series);
     r.expression = oss.str();
     return r;
 }
