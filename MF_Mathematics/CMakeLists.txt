@@ -135,6 +135,17 @@ add_library(mf_mathematics_core STATIC
     complex_analysis/residue.cpp
     complex_analysis/complex_analysis_api.cpp
 )
+
+# ⚠ 必须是 PIC：这个静态库会被整个链进共享库 mf_mathematics。
+# CMake 只对 SHARED 目标自动开 POSITION_INDEPENDENT_CODE，STATIC 默认是 OFF；
+# 在 Linux 上漏掉它的报错是链接期的
+#   relocation R_X86_64_32S against `...' can not be used when making a shared object;
+#   recompile with -fPIC
+# —— 一行代码都不用改，但整库都重编。Windows 没有 PIC 概念，所以 MSVC 侧永远发现不了。
+if(NOT WIN32)
+    set_target_properties(mf_mathematics_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
+
 target_include_directories(mf_mathematics_core
     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}
     PUBLIC ${MF_EIGEN_INCLUDE_DIR}

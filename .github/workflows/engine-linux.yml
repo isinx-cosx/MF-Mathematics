@@ -71,6 +71,20 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: 失败时把首条错误写成注解
+        if: failure()
+        run: |
+          # 注解可通过公开 API（check-runs/annotations）读到，不必登录下载日志
+          if [ -f build.log ]; then
+            grep -m 8 -E 'error:|Error [0-9]+|fatal error|FAIL|undefined reference|cannot be used when making a shared object' build.log \
+              | head -8 | while IFS= read -r line; do
+                  line="${line//'%'/'%25'}"; line="${line//$'\r'/}"
+                  echo "::error title=build::$line"
+                done
+          else
+            echo "::error title=build::build.log 不存在"
+          fi
+
       - name: 失败时上传构建日志
         if: failure()
         uses: actions/upload-artifact@v4
