@@ -9,6 +9,12 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 
+# 非 Windows 上 SHARED 库属于 LIBRARY 产物，不受 RUNTIME 目录管，默认会落在 build/ 根。
+# 统一收到 build/lib，与 ARCHIVE 一致，便于消费方 -L build/lib。
+if(NOT WIN32)
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
+endif()
+
 # Eigen 头文件路径(编译命令的 -I)。默认取 vcpkg 安装位置,可 -DMF_EIGEN_INCLUDE_DIR=... 覆盖。
 set(MF_EIGEN_INCLUDE_DIR
     "C:/Users/fsafsafsa/vcpkg/installed/x64-windows/include/eigen3"
@@ -134,14 +140,62 @@ target_include_directories(mf_mathematics_core
     PUBLIC ${MF_EIGEN_INCLUDE_DIR}
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/number_theory
 )
+# ── 平台相关的库名与头目录 ──────────────────────────────────────────────────
+#
+# Windows（vcpkg）：依赖是 .lib 导入库，SymEngine 的头由下面 MSVC 的 /external:I 传入
+#                  （顺带抑制第三方头里的警告）。
+# 其它平台（Linux/macOS）：用系统库名。SymEngine 若带 pkg-config 元数据（symengine.pc），
+#                  优先用它的导入 target —— 头目录与传递依赖都由它带出来；
+#                  没有 .pc 时退回 -lsymengine + 手工 -I。
+if(WIN32)
+    set(MF_SE_LIB    "${MF_SYMENGINE_ROOT}/lib/symengine.lib")
+    set(MF_FLINT_LIB "${MF_SYMENGINE_ROOT}/lib/flint.lib")
+    set(MF_GMP_LIB   "${MF_SYMENGINE_ROOT}/lib/gmp.lib")
+    set(MF_MPFR_LIB  "${MF_SYMENGINE_ROOT}/lib/mpfr.lib")
+    set(MF_SE_INCLUDE "")
+else()
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(MF_SE QUIET IMPORTED_TARGET symengine)
+    endif()
+    if(MF_SE_FOUND)
+        set(MF_SE_LIB PkgConfig::MF_SE)
+        set(MF_SE_INCLUDE "")
+    else()
+        # 没有 pkg-config 元数据（例如源码编到自定义前缀）：
+        # 先在 ${MF_SYMENGINE_ROOT}/lib 与常见系统目录里找 libsymengine.so，
+        # 再退回裸库名 -lsymengine。flint/gmp/mpfr 也一并给 -L，否则同理找不到。
+        find_library(MF_SE_LIB_FILE NAMES symengine
+                     PATHS "${MF_SYMENGINE_ROOT}/lib"
+                           /usr/lib /usr/local/lib /usr/lib/x86_64-linux-gnu)
+        if(MF_SE_LIB_FILE)
+            set(MF_SE_LIB "${MF_SE_LIB_FILE}")
+        else()
+            set(MF_SE_LIB symengine)
+        endif()
+        set(MF_SE_INCLUDE "${MF_SYMENGINE_ROOT}/include")
+        link_directories("${MF_SYMENGINE_ROOT}/lib")
+    endif()
+    set(MF_FLINT_LIB flint)
+    set(MF_GMP_LIB   gmp)
+    set(MF_MPFR_LIB  mpfr)
+endif()
+
 # PUBLIC：DLL 与各测试都链 core，SymEngine/FLINT/GMP/MPFR 由这里统一传递，
 # 调用方不必再各自重复列一遍。
 target_link_libraries(mf_mathematics_core PUBLIC
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB}
 )
+
+# SymEngine 的头目录。Windows 下走 /external:I（见下），这里留空；
+# 其它平台若没有 pkg-config 导入 target，就必须显式挂进来，否则
+# #include <symengine/...> 全部失败（原实现只有 /external:I 一条路，正是 Linux 上编不动的主因）。
+if(MF_SE_INCLUDE)
+    target_include_directories(mf_mathematics_core PUBLIC ${MF_SE_INCLUDE})
+endif()
 
 if(MSVC)
     # SymEngine/GMP/FLINT 头文件标记为外部,抑制其内部警告(/W4 之外)
@@ -181,6 +235,18 @@ if(MSVC)
     # 守住它的是对 list_functions 的 count == 424 断言（见 tests/）。
     target_link_options(mf_mathematics PRIVATE
         "/WHOLEARCHIVE:$<TARGET_FILE:mf_mathematics_core>")
+else()
+    # GNU ld / lld 的等价写法。漏掉的症状与 Windows 完全相同、且同样静默：
+    # *.so 编得出来、也能 dlopen，但注册表为空，每个 action 都返回"未找到函数"。
+    # 守门断言还是 probe_call list_functions 的 count == 424。
+    target_link_options(mf_mathematics PRIVATE
+        "-Wl,--whole-archive" "$<TARGET_FILE:mf_mathematics_core>" "-Wl,--no-whole-archive")
+
+    # GCC 默认导出所有符号；本项目契约是"导出面恰好两个"。
+    # 配合 mf_export.h 的 __attribute__((visibility("default")))，才能做到。
+    set_target_properties(mf_mathematics PROPERTIES
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
 endif()
 
 # ── 对外链接入口 ────────────────────────────────────────────────────────────
@@ -205,10 +271,10 @@ enable_testing()
 # 极限契约：确定形式必须给对；不定式要么给对、要么如实拒绝（不给假值）
 add_executable(test_limits tests/test_limits.cpp)
 target_link_libraries(test_limits PRIVATE mf_mathematics mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 target_include_directories(test_limits PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${MF_SYMENGINE_ROOT}/include)
 if(MSVC)
     target_compile_options(test_limits PRIVATE /utf-8 /W4)
@@ -220,10 +286,10 @@ add_test(NAME limits COMMAND test_limits)
 # 库的链接是 PRIVATE，所以这里必须显式再链一次 symengine/flint/gmp/mpfr）
 add_executable(test_complex_grid tests/test_complex_grid.cpp)
 target_link_libraries(test_complex_grid PRIVATE mf_mathematics mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 target_include_directories(test_complex_grid PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${MF_SYMENGINE_ROOT}/include)
 if(MSVC)
     target_compile_options(test_complex_grid PRIVATE /utf-8 /W4)
@@ -275,10 +341,10 @@ add_executable(test_calculus tests/test_calculus.cpp)
 # （原函数形式不唯一，比字符串会误判；求导才是"这条积分规则对不对"的直接判据）。
 # 库的链接是 PRIVATE，所以这里必须显式再链一次 symengine/flint/gmp/mpfr。
 target_link_libraries(test_calculus PRIVATE mf_mathematics mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 target_include_directories(test_calculus PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${MF_SYMENGINE_ROOT}/include)
 if(MSVC)
@@ -339,10 +405,10 @@ add_test(NAME complex_analysis COMMAND test_complex_analysis)
 # 化简择优、因式分解根式归约、机器记号外泄、参数错误信息）
 add_executable(test_symbolic_contract tests/test_symbolic_contract.cpp)
 target_link_libraries(test_symbolic_contract PRIVATE mf_mathematics mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 # 该套件直接包含 special_numeric.h 做数值实现自检，故需要 SymEngine 头文件
 target_include_directories(test_symbolic_contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${MF_SYMENGINE_ROOT}/include)
@@ -354,10 +420,10 @@ add_test(NAME symbolic_contract COMMAND test_symbolic_contract)
 
 add_executable(probe_bugs tests/probe_bugs.cpp)
 target_link_libraries(probe_bugs PRIVATE mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 target_include_directories(probe_bugs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${MF_SYMENGINE_ROOT}/include)
 if(MSVC)
@@ -370,10 +436,10 @@ add_test(NAME probe_bugs COMMAND probe_bugs)
 # 用于确定 safe_solve 的超越函数黑名单能放宽到哪一步（崩溃点即证据）。
 add_executable(probe_solve_safety tests/probe_solve_safety.cpp)
 target_link_libraries(probe_solve_safety PRIVATE mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 target_include_directories(probe_solve_safety PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${MF_SYMENGINE_ROOT}/include)
 if(MSVC)
@@ -393,10 +459,10 @@ endif()
 # 数值扫描内部行为诊断探针（非回归）
 add_executable(probe_scan tests/probe_scan.cpp)
 target_link_libraries(probe_scan PRIVATE mf_mathematics_core
-    ${MF_SYMENGINE_ROOT}/lib/symengine.lib
-    ${MF_SYMENGINE_ROOT}/lib/flint.lib
-    ${MF_SYMENGINE_ROOT}/lib/gmp.lib
-    ${MF_SYMENGINE_ROOT}/lib/mpfr.lib)
+    ${MF_SE_LIB}
+    ${MF_FLINT_LIB}
+    ${MF_GMP_LIB}
+    ${MF_MPFR_LIB})
 target_include_directories(probe_scan PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${MF_SYMENGINE_ROOT}/include)
 if(MSVC)
