@@ -136,14 +136,24 @@ add_library(mf_mathematics_core STATIC
     complex_analysis/complex_analysis_api.cpp
 )
 
-# ⚠ 必须是 PIC：这个静态库会被整个链进共享库 mf_mathematics。
-# CMake 只对 SHARED 目标自动开 POSITION_INDEPENDENT_CODE，STATIC 默认是 OFF；
-# 在 Linux 上漏掉它的报错是链接期的
-#   relocation R_X86_64_32S against `...' can not be used when making a shared object;
-#   recompile with -fPIC
-# —— 一行代码都不用改，但整库都重编。Windows 没有 PIC 概念，所以 MSVC 侧永远发现不了。
+# ⚠ 两件事只能在非 Windows 上表达，而且都只在 Linux 侧暴露：
+#
+# ① POSITION_INDEPENDENT_CODE：这个静态库会被整个链进共享库 mf_mathematics。
+#    CMake 只对 SHARED 目标自动开 PIC，STATIC 默认 OFF；漏掉时链接期报
+#      relocation R_X86_64_32S against `...' can not be used when making a shared object;
+#      recompile with -fPIC
+#    Windows 没有 PIC 概念，MSVC 侧永远发现不了。
+#
+# ② CXX_VISIBILITY_PRESET hidden：ELF 默认导出所有全局符号，所以**光给 .so 目标**
+#    设 hidden 不够 —— 静态库里的 .o 是默认可见性，链进来后照样导出。实测
+#    nm -D 会列出成百上千个 T 符号，违背「导出面恰好两个」的契约。
+#    给 core 也设 hidden 后，只有 mf_export.h 里标了 visibility(default) 的两个
+#    C ABI 函数可见；测试仍能静态链接并调用内部函数（可见性只影响动态导出）。
 if(NOT WIN32)
-    set_target_properties(mf_mathematics_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    set_target_properties(mf_mathematics_core PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+        CXX_VISIBILITY_PRESET hidden
+        VISIBILITY_INLINES_HIDDEN ON)
 endif()
 
 target_include_directories(mf_mathematics_core

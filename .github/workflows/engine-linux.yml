@@ -79,9 +79,11 @@ jobs:
           syms=$(nm -D --defined-only "$so" | awk '$2=="T"{print $3}' | sort | tr '\n' ' ')
           echo "导出面: [$syms]"
           [ "$syms" = "function_exists math_call " ] || { echo "导出面不符契约"; exit 1; }
-          near=$(objdump -T "$so" | grep -o 'GLIBC_[0-9.]*' | sort -V -u | tail -1)
-          echo "glibc 要求: $near"
-          [ "$near" = "GLIBC_2.35" ] || { echo "glibc 要求 $near 与目标机 2.35 不匹配"; exit 1; }
+          # glibc 上限：只要 ≤ 目标机的 2.35 就能跑（不必恰好等于 2.35 ——
+          # 目标机是 22.04，产物引用到 2.34 也完全可用）
+          ver=$(objdump -T "$so" | grep -o 'GLIBC_2\.[0-9]*' | awk -F. '{print $3}' | sort -n | tail -1)
+          echo "glibc 最高引用: GLIBC_2.${ver:-0}（目标机 2.35）"
+          [ "${ver:-0}" -le 35 ] || { echo "glibc 要求高于目标机 2.35"; exit 1; }
 
       - name: 上传产物
         if: always()
@@ -92,27 +94,43 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # 诊断：把关键探针的真实返回写成注解（注解可通过公开 API 读到，日志要认证）
+      # 诊断：把守门数值与关键探针的真实返回写成注解（注解可经公开 API 读到，日志要认证）
       - name: 失败诊断
         if: failure()
         run: |
           P=MF_Mathematics/build-linux/bin/probe_call
+          SO=MF_Mathematics/build-linux/lib/libmf_mathematics.so
+
+          # ① 构建守门的具体数值：比 build.log 更快定位是哪一条没守住
+          if [ -x "$P" ]; then
+            out="$("$P" list_functions '{}' 2>&1 | tr -d '\n' || true)"
+            c=$(printf '%s' "$out" | sed -n 's/.*"count":\([0-9]\+\).*/\1/p')
+            echo "::error title=count::count=${c:-空}（应为 424）"
+          else
+            echo "::error title=count::probe_call 不可执行：$P"
+          fi
+          if [ -f "$SO" ]; then
+            n=$(nm -D --defined-only "$SO" 2>/dev/null | awk '$2=="T"' | wc -l || echo '?')
+            names=$(nm -D --defined-only "$SO" 2>/dev/null | awk '$2=="T"{print $3}' | head -c 200 || true)
+            echo "::error title=导出面::T 符号数=$n；前 200 字符=$names"
+          fi
+
+          # ② 那条 flaky 的极限用例：三个等价视角各取一次
           probe() {
-            v="$("$P" "$1" "$2" 2>&1 | tr -d '\n' | head -c 260 || true)"
-            echo "::error title=probe $1 $2::$v"
+            v="$("$P" "$1" "$2" 2>&1 | tr -d '\n' | head -c 200 || true)"
+            echo "::error title=probe::$v"
           }
           if [ -x "$P" ]; then
             probe limit '{"expr":"sqrt(x^2+x)-x","var":"x","point":"oo"}'
             probe limit '{"expr":"(x^3+1)/(2*x^3-x)","var":"x","point":"oo"}'
-            # 共轭有理化后的等价式：若它给 0.5，说明失败发生在"走到这一步"之前
             probe limit '{"expr":"x/(sqrt(x^2+x)+x)","var":"x","point":"oo"}'
-          else
-            echo "::error title=probe::$P 不存在"
           fi
+
+          # ③ SymEngine 是否带 FLINT/MPFR/GMP（影响符号路径的速度与可用性）
           cfg=~/.local/symengine/include/symengine/symengine_config.h
           if [ -f "$cfg" ]; then
-            f=$(grep -iE 'SYMENGINE_HAVE_(FLINT|MPFR|GMP)' "$cfg" | tr '\n' ' ')
-            echo "::error title=SymEngine 构建选项::$f"
+            f=$(grep -iE 'SYMENGINE_HAVE_(FLINT|MPFR|GMP)' "$cfg" 2>/dev/null | tr '\n' ' ' || true)
+            echo "::error title=SymEngine 构建选项::${f:-（无匹配行）}"
           fi
 
       - name: 失败时上传构建日志
