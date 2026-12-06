@@ -1,0 +1,14 @@
+# 行尾规范
+#
+# 为什么必须有：仓库在 Windows 上开发（core.autocrlf=true），而 .sh / .yml 会在
+# Linux 上执行。若这两个扩展名被写成 CRLF，Linux 上的报错是
+#   bash: ./build-linux.sh: /usr/bin/env: bad interpreter: No such file or directory
+# 完全看不出是行尾问题。这里固定为 LF，任何人 checkout 都不会踩。
+#
+# C++ 源码不在此列：MSVC 与 GCC 都能吃 CRLF/LF，不强制。
+
+*.sh    text eol=lf
+*.yml   text eol=lf
+*.yaml  text eol=lf
+.gitignore      text eol=lf
+.gitattributes  text eol=lf
