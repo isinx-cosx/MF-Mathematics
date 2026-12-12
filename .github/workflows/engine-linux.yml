@@ -39,7 +39,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.local/symengine
-          key: symengine-v0.14.0-ubuntu2204-v1
+          # v2：升键强制一次冷构建，验证「从零可复现」，而不是靠上一轮缓存
+          key: symengine-v0.14.0-ubuntu2204-v2
 
       - name: 1/6 依赖
         run: bash MF_Mathematics/scripts/build-linux.sh deps 2>&1 | tee -a build.log
@@ -53,7 +54,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ~/.local/symengine
-          key: symengine-v0.14.0-ubuntu2204-v1
+          key: symengine-v0.14.0-ubuntu2204-v2
 
       - name: 3/6 编译引擎
         run: bash MF_Mathematics/scripts/build-linux.sh engine 2>&1 | tee -a build.log
