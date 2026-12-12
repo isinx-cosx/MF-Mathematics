@@ -830,10 +830,18 @@ double lf_diff_rewrite(const RCP<const Basic>& e, const LimCtx& ctx, double poin
     if (args.size() == 2 && (lf_has_half_pow(args[0]) || lf_has_half_pow(args[1]))) {
         const auto A = args[0];
         const auto B = SymEngine::neg(args[1]);      // e = A − B
-        const auto conj = SymEngine::div(
+        // ⚠ 共轭式必须显式 expand。
+        // 不展开时分子可能是 (sqrt(x^2+x))^2 − x^2 这种"看着没抵消"的形态：
+        // SymEngine 未必把 (a^(1/2))^2 折回 a，而 Add 也就不会把 x^2 约掉。
+        // 于是 limit_solve(conj) 又落回 ∞−∞ 递归，层层展开直到深度/预算耗尽 →
+        // 退回数值采样 → 在 x≳1e16 处 sqrt(x^2+x)-x 双精度相消**正好等于 0**，
+        // 于是一个真值 0.5（或 sqrt(x^2+4x)-x 真值 2）的极限被静默算成 0。
+        // 实测：同源码 Windows 给 0.5、Linux 给 0（生产与 CI 一致），
+        // 展开后两边都走 "x/(sqrt(x^2+x)+x)" 这条已经验证可用的路径。
+        const auto conj = SymEngine::expand(SymEngine::div(
             SymEngine::sub(SymEngine::pow(A, SymEngine::integer(2)),
                            SymEngine::pow(B, SymEngine::integer(2))),
-            SymEngine::add(A, B));
+            SymEngine::add(A, B)));
         try {
             return limit_solve(conj, ctx, point, dir, depth + 1);
         } catch (const std::exception&) { /* 落到阶比较 */
