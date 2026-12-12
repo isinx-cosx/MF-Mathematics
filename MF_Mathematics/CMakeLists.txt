@@ -261,7 +261,13 @@ else()
     # *.so 编得出来、也能 dlopen，但注册表为空，每个 action 都返回"未找到函数"。
     # 守门断言还是 probe_call list_functions 的 count == 424。
     target_link_options(mf_mathematics PRIVATE
-        "-Wl,--whole-archive" "$<TARGET_FILE:mf_mathematics_core>" "-Wl,--no-whole-archive")
+        "-Wl,--whole-archive" "$<TARGET_FILE:mf_mathematics_core>" "-Wl,--no-whole-archive"
+        # ⚠ 必须：SymEngine 源码默认编成**静态库**（BUILD_SHARED_LIBS 默认 OFF），
+        # 它自己的符号是别人编好的 .o，CXX_VISIBILITY_PRESET 管不到。
+        # 不排除时 nm -D 会列出 1800+ 个 T 符号（实测 1820，例如
+        # yy::yylex(SymEngine::Parser...)），违背「导出面恰好两个」的契约。
+        # --exclude-libs,ALL 把所有静态库来源的符号一并置为 local。
+        "-Wl,--exclude-libs,ALL")
 
     # GCC 默认导出所有符号；本项目契约是"导出面恰好两个"。
     # 配合 mf_export.h 的 __attribute__((visibility("default")))，才能做到。
